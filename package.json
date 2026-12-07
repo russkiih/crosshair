@@ -10,7 +10,7 @@
     "dist": "electron-builder"
   },
   "devDependencies": {
-    "electron": "^25.9.8",
+    "electron": "^45.6.1",
     "electron-builder": "^24.6.4"
   },
   "build": {
@@ -37,5 +37,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true
     }
+  },
+  "dependencies": {
+    "koffi": "^3.4.1"
   }
 }
