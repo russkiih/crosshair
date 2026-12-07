@@ -15,11 +15,13 @@
   },
   "build": {
     "appId": "com.crosshair.overlay",
-    "productName": "Crosshair",
+    "productName": "DayZ Crosshair",
     "files": [
       "**/*",
       "!dist",
-      "!node_modules"
+      "!docs",
+      "!*.vbs",
+      "!.claude"
     ],
     "directories": {
       "output": "dist",
@@ -36,7 +38,10 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true
-    }
+    },
+    "asarUnpack": [
+      "node_modules/koffi/**"
+    ]
   },
   "dependencies": {
     "koffi": "^3.4.1"

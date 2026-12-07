@@ -11,7 +11,7 @@ const DEFAULTS = {
   style: 'cross_dot',
   color: '#00FF66',       // #RRGGBB
   opacity: 100,           // 0-100 (main shape)
-  dotSize: 3,             // px, diameter of centre dot
+  dotSize: 4,             // px, diameter of centre dot (same parity as thickness stays crisp)
   length: 7,              // px, length of each cross arm / chevron arm
   thickness: 2,           // px, line / ring thickness
   gap: 3,                 // px, empty space from centre to start of each arm
@@ -63,7 +63,8 @@ function isHex(c) { return typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
 // Turn v1 settings ({color,size,thickness,opacity,style,toggleKey}) into v2
 function migrate(raw) {
   if (!raw || typeof raw !== 'object') return {};
-  if (raw.version >= 2) return raw;
+  // v1 files have no version and use 'size'; anything else is treated as (partial) v2
+  if (raw.version >= 2 || !('size' in raw)) return raw;
   const out = {};
   if (isHex(raw.color)) out.color = raw.color;
   if (raw.opacity != null) out.opacity = raw.opacity;
