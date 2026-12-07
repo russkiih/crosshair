@@ -5,11 +5,14 @@
 // Test / debug environment variables (not used in normal runs):
 //   CROSSHAIR_TEST_GAME=notepad.exe,powershell.exe  extra process names treated as "the game" (not saved)
 //   CROSSHAIR_USER_DATA=C:\some\dir                  use another userData folder (keeps real settings untouched)
+//   CROSSHAIR_APPDATA=C:\some\dir                    fake %APPDATA% (tests legacy %APPDATA%\crosshair migration)
 //   CROSSHAIR_DEBUG=1                                log state transitions and z-order checks to stdout
 //   CROSSHAIR_NO_WIN32=1                             simulate koffi failing to load (Electron-only fallback)
+//   CROSSHAIR_TOPMOST_MS=50                          fast topmost re-assert period (0 = off; for before/after tests)
 //   CROSSHAIR_EXIT_AFTER=8000                        quit cleanly after N ms (automated test runs)
 
 const { app, BrowserWindow, Tray, Menu, ipcMain, globalShortcut, screen } = require('electron');
+const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const S = require('./settings.js');
@@ -21,7 +24,12 @@ if (win32 && !win32.available) console.error('koffi unavailable, using Electron-
 
 const DEBUG = !!process.env.CROSSHAIR_DEBUG;
 const TEST_GAMES = (process.env.CROSSHAIR_TEST_GAME || '').split(',').map(s => s.trim()).filter(Boolean);
-if (process.env.CROSSHAIR_USER_DATA) app.setPath('userData', path.resolve(process.env.CROSSHAIR_USER_DATA));
+const TEST_USER_DATA = !!process.env.CROSSHAIR_USER_DATA;
+if (TEST_USER_DATA) app.setPath('userData', path.resolve(process.env.CROSSHAIR_USER_DATA));
+if (process.env.CROSSHAIR_APPDATA && !TEST_USER_DATA) { // test: fake %APPDATA% (legacy-settings migration)
+  app.setPath('appData', path.resolve(process.env.CROSSHAIR_APPDATA));
+  app.setPath('userData', path.join(path.resolve(process.env.CROSSHAIR_APPDATA), 'DayZ Crosshair'));
+}
 function log(...a) { if (DEBUG) console.log(new Date().toISOString().slice(11, 23), ...a); }
 
 app.setAppUserModelId('com.dayz.crosshair');
@@ -44,18 +52,34 @@ let firstRun = false;
 // ---------- settings ----------
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 
-function loadSettings() {
+// The old app (package name "crosshair") kept its settings in %APPDATA%\crosshair\settings.json.
+// We read both files and use whichever was saved last, then save it to the new path.
+// The legacy file is only ever read, never written or deleted.
+const legacySettingsPath = () => path.join(app.getPath('appData'), 'crosshair', 'settings.json');
+
+function readSettingsFile(p) {
   try {
-    if (fs.existsSync(settingsPath())) {
-      settings = S.normalize(JSON.parse(fs.readFileSync(settingsPath(), 'utf8')));
-    } else {
-      firstRun = true;
-      settings = S.normalize({});
-    }
+    const st = fs.statSync(p);
+    return { path: p, mtime: st.mtimeMs, data: JSON.parse(fs.readFileSync(p, 'utf8')) };
   } catch (err) {
-    console.error('Failed to load settings, using defaults:', err.message);
-    settings = S.normalize({});
+    if (err.code !== 'ENOENT') console.error('Could not read settings', p, err.message);
+    return null;
   }
+}
+
+function loadSettings() {
+  const candidates = [readSettingsFile(settingsPath())];
+  if (!TEST_USER_DATA) candidates.push(readSettingsFile(legacySettingsPath()));
+  const found = candidates.filter(Boolean).sort((a, b) => b.mtime - a.mtime);
+  if (!found.length) {
+    firstRun = !fs.existsSync(settingsPath()) && (TEST_USER_DATA || !fs.existsSync(legacySettingsPath()));
+    settings = S.normalize({});
+    return;
+  }
+  const best = found[0];
+  settings = S.normalize(best.data);
+  log('settings from', best.path, new Date(best.mtime).toISOString());
+  if (best.path !== settingsPath()) saveNow(); // migrate to the new location
 }
 
 function saveNow() {
@@ -82,8 +106,8 @@ function gameNames() { return [...settings.gameProcesses, ...TEST_GAMES]; }
 function applySettings(next, source) {
   const prev = settings;
   settings = S.normalize(next);
-  if (prev.toggleKey !== settings.toggleKey) registerToggleKey(settings.toggleKey);
-  if (prev.launchAtStartup !== settings.launchAtStartup) applyLoginItem();
+  if (prev.toggleKey !== settings.toggleKey && !hotkeyPaused) registerToggleKey(settings.toggleKey);
+  if (prev.launchAtStartup !== settings.launchAtStartup && !TEST_USER_DATA) applyLoginItem();
   if (prev.display !== settings.display) placeOverlay(true);
   sendOverlay();
   if (source !== 'dashboard') sendDashboard('settings-changed', settings);
@@ -95,10 +119,14 @@ function applySettings(next, source) {
 // ---------- launch at startup ----------
 // The Desktop shortcut uses start-hidden.vbs (`npm start` with no console). For login we start
 // Electron directly: packaged builds run the exe; dev runs need the app folder as an argument.
-function applyLoginItem() {
+function applyLoginItem(onlyIfDifferent) {
   try {
     const opts = { openAtLogin: settings.launchAtStartup };
     if (!app.isPackaged) { opts.path = process.execPath; opts.args = [path.resolve(__dirname)]; }
+    if (onlyIfDifferent) {
+      const cur = app.getLoginItemSettings({ path: opts.path, args: opts.args });
+      if (!!cur.openAtLogin === settings.launchAtStartup) return;
+    }
     app.setLoginItemSettings(opts);
   } catch (err) { console.error('setLoginItemSettings failed:', err.message); }
 }
@@ -115,7 +143,7 @@ const NAMED_KEYS = new Set(['plus', 'space', 'tab', 'capslock', 'numlock', 'scro
   'up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown', 'escape', 'esc', 'volumeup', 'volumedown', 'volumemute',
   'medianexttrack', 'mediaprevioustrack', 'mediastop', 'mediaplaypause', 'printscreen',
   'num0', 'num1', 'num2', 'num3', 'num4', 'num5', 'num6', 'num7', 'num8', 'num9',
-  'numdec', 'numadd', 'numsub', 'nummult', 'numdiv']);
+  'numdec', 'numadd', 'numsub', 'nummult', 'numdiv', 'pause']);
 function validAccelerator(accel) {
   const parts = accel.split('+');
   if (accel.endsWith('++')) { parts.pop(); parts[parts.length - 1] = '+'; } // "Ctrl++"
@@ -123,6 +151,22 @@ function validAccelerator(accel) {
   if (!key || !parts.every(p => MODIFIERS.has(p.toLowerCase()))) return false;
   const k = key.toLowerCase();
   return /^f([1-9]|1[0-9]|2[0-4])$/.test(k) || NAMED_KEYS.has(k) || /^[a-z0-9]$/.test(k) || /^[)!@#$%^&*(:;+=<,_\-.>?/~`{}[\]|\\'"]$/.test(key);
+}
+
+// While the dashboard is capturing a new key, the current toggle shortcut is unregistered so
+// pressing it doesn't flip the crosshair (and Windows delivers it to the dashboard).
+let hotkeyPaused = false;
+function setHotkeyPaused(paused) {
+  paused = !!paused;
+  if (paused === hotkeyPaused) return;
+  hotkeyPaused = paused;
+  if (paused) {
+    if (registeredKey) { try { globalShortcut.unregister(registeredKey); } catch { } registeredKey = null; }
+  } else {
+    const r = registerToggleKey(settings.toggleKey);
+    if (!r.ok) console.error('Toggle key:', r.error);
+  }
+  log('hotkey', paused ? 'paused' : 'resumed');
 }
 
 // Returns { ok, error? }. Keeps the old key if the new one can't be registered.
@@ -133,7 +177,7 @@ function registerToggleKey(accel) {
   if (!accel) return { ok: true };
   let ok = false, error;
   try { ok = globalShortcut.register(accel, () => toggleEnabled('hotkey')); }
-  catch (err) { error = err.message; }
+  catch (err) { error = `"${accel}" can't be used as a hotkey (Electron doesn't support this key)`; }
   if (ok) { registeredKey = accel; return { ok: true }; }
   if (old) { try { if (globalShortcut.register(old, () => toggleEnabled('hotkey'))) registeredKey = old; } catch { } }
   return { ok: false, error: error || `Windows refused "${accel}" (another app may be using it)` };
@@ -195,9 +239,9 @@ function createOverlay() {
   overlay.setMenu(null);
   overlayHwnd = HAVE_WIN32 ? win32.hwndFromBuffer(overlay.getNativeWindowHandle()) : 0;
   overlay.loadFile(path.join(__dirname, 'index.html'));
-  overlay.webContents.on('did-finish-load', sendOverlay);
+  overlay.webContents.on('did-finish-load', () => { sendOverlay(); sendVisible(); ensureOverlayShown(); });
   overlay.webContents.on('render-process-gone', (_e, d) => console.error('overlay renderer gone:', d.reason));
-  overlay.on('closed', () => { overlay = null; overlayHwnd = 0; });
+  overlay.on('closed', () => { overlay = null; overlayHwnd = 0; overlayReady = false; });
   log('overlay hwnd', overlayHwnd);
 }
 
@@ -220,7 +264,8 @@ function createDashboard() {
   dashboard.loadFile(path.join(__dirname, 'dashboard.html'));
   dashboard.webContents.on('did-finish-load', () => sendDashboard('status', lastStatus));
   dashboard.on('close', e => { if (!isQuitting) { e.preventDefault(); dashboard.hide(); } });
-  dashboard.on('closed', () => { dashboard = null; });
+  dashboard.on('hide', () => setHotkeyPaused(false));
+  dashboard.on('closed', () => { dashboard = null; setHotkeyPaused(false); });
 }
 
 function openDashboard() {
@@ -256,15 +301,28 @@ function updateTrayMenu() {
 // ---------- game watcher ----------
 const game = {
   running: false, focused: false, fullscreen: false, elevated: null,
-  hwnd: 0, pid: 0, rect: null
+  hwnd: 0, pid: 0, rect: null, path: null, fsoDisabled: null
 };
-let shown = false;          // overlay currently showing (our own state; changed only on transitions)
+// The overlay window is shown once (showInactive) and then stays shown: hiding/showing a topmost
+// window on every alt-tab is what caused churn. Visibility is a flag sent to the page as
+// 'overlay-visible', which blanks or draws the canvas.
+let overlayReady = false;
+let visible = false;        // logical crosshair visibility (status.overlayShown)
 let aimHeld = false;
 let onTop = null;
+let pushedDownPct = null;
 let lastReason = '';
 let lastStatus = null;
 const nameCache = new Map(); // pid -> exe name (foreground lookups)
 let aimTimer = null;
+let topTimer = null;
+// Rolling 5 s of z-order samples, each taken BEFORE we re-assert topmost, so they show
+// whether something (the game) pushed us down since the last re-assert.
+const zSamples = [];
+const Z_WINDOW_MS = 5000;
+// How often to re-assert HWND_TOPMOST while the game is focused. CROSSHAIR_TOPMOST_MS is for tests
+// (0 = off, only the 250 ms tick re-asserts).
+const TOPMOST_MS = process.env.CROSSHAIR_TOPMOST_MS != null ? Number(process.env.CROSSHAIR_TOPMOST_MS) : 50;
 
 function nameOfPid(pid) {
   if (nameCache.has(pid)) return nameCache.get(pid);
@@ -274,6 +332,36 @@ function nameOfPid(pid) {
   return n;
 }
 
+// New game process seen: elevation, exe path, fullscreen-optimizations flag.
+function onGameProcess(pid) {
+  game.pid = pid;
+  game.elevated = win32.processElevated(pid);
+  game.path = win32.processPath(pid);
+  game.fsoDisabled = null;
+  zSamples.length = 0;
+  log('game process', pid, game.path, 'elevated', game.elevated);
+  if (game.path) checkFso(game.path, pid);
+}
+
+// "Disable fullscreen optimizations" (exe Properties > Compatibility) is stored as the
+// DISABLEDXMAXIMIZEDWINDOWEDMODE flag under AppCompatFlags\Layers, value name = exe path.
+// Read-only `reg query`, once per game launch. true / false / null (couldn't tell).
+function checkFso(exePath, pid) {
+  const key = 'Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers';
+  let pending = 2, found = false, failed = false;
+  for (const hive of ['HKCU', 'HKLM']) {
+    execFile('reg.exe', ['query', `${hive}\\${key}`, '/v', exePath], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
+      if (!err) { if (/DISABLEDXMAXIMIZEDWINDOWEDMODE/i.test(stdout)) found = true; }
+      else if (err.code !== 1) failed = true; // exit 1 = value not present
+      if (--pending === 0 && game.pid === pid) {
+        game.fsoDisabled = found ? true : (failed ? null : false);
+        log('fsoDisabled ->', game.fsoDisabled);
+        pushStatus();
+      }
+    });
+  }
+}
+
 function checkRunning() {
   if (!HAVE_WIN32) return;
   if (game.focused) { game.running = true; return; }
@@ -281,8 +369,11 @@ function checkRunning() {
   if (r === undefined) return;
   const was = game.running;
   game.running = !!r;
-  if (r && (!game.pid || game.pid !== r.pid)) { game.pid = r.pid; game.elevated = win32.processElevated(r.pid); }
-  if (!r) { game.pid = 0; game.elevated = null; game.hwnd = 0; }
+  if (r && game.pid !== r.pid) onGameProcess(r.pid);
+  if (!r) {
+    game.pid = 0; game.elevated = null; game.hwnd = 0; game.path = null; game.fsoDisabled = null;
+    if (was) nameCache.clear(); // PIDs get reused; forget names once the game is gone
+  }
   if (was !== game.running) { log('gameRunning ->', game.running); pushStatus(); }
 }
 
@@ -296,7 +387,7 @@ function readForeground() {
     const want = gameNames().map(n => n.toLowerCase());
     if (name && want.includes(name.toLowerCase()) && !win32.isIconic(fg)) {
       focused = true;
-      if (game.pid !== pid) { game.pid = pid; game.elevated = win32.processElevated(pid); }
+      if (game.pid !== pid) onGameProcess(pid);
       game.hwnd = fg;
       game.running = true;
       const r = win32.windowRect(fg);
@@ -320,23 +411,57 @@ function computeVisibility() {
 }
 
 function assertTop() {
-  if (!overlay || overlay.isDestroyed()) return;
+  if (!overlay || overlay.isDestroyed() || !overlayReady) return;
   if (HAVE_WIN32 && overlayHwnd) win32.setTopmost(overlayHwnd);
   else { overlay.setAlwaysOnTop(true, 'screen-saver'); overlay.moveTop(); }
 }
 
-function setShown(want) {
-  if (!overlay || overlay.isDestroyed() || want === shown) return;
-  shown = want;
-  if (want) {
-    placeOverlay(false);
-    overlay.showInactive();
-    overlay.setAlwaysOnTop(true, 'screen-saver');
-    assertTop();
-  } else {
-    overlay.hide();
+// First (and only) show of the overlay window, after the page has loaded.
+function ensureOverlayShown() {
+  if (overlayReady || !overlay || overlay.isDestroyed()) return;
+  placeOverlay(false);
+  overlay.showInactive();
+  overlay.setAlwaysOnTop(true, 'screen-saver');
+  overlayReady = true;
+  assertTop();
+  log('overlay window shown (stays shown; visibility via overlay-visible)');
+}
+
+function sendVisible() {
+  if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay-visible', visible);
+}
+
+function setVisible(want) {
+  if (want === visible) return;
+  visible = want;
+  sendVisible();
+  if (want) { placeOverlay(false); assertTop(); }
+  log('crosshair', want ? 'VISIBLE' : 'BLANK');
+}
+
+function sampleZ() {
+  if (!(visible && game.focused && HAVE_WIN32 && overlayHwnd && game.hwnd && overlayReady)) return;
+  const above = win32.isAbove(overlayHwnd, game.hwnd);
+  if (above === null) return;
+  const now = Date.now();
+  zSamples.push({ t: now, above });
+  while (zSamples.length && now - zSamples[0].t > Z_WINDOW_MS) zSamples.shift();
+}
+
+function updateOnTop() {
+  let top = null, pct = null;
+  if (!visible) { top = false; zSamples.length = 0; }
+  else if (!game.focused || !HAVE_WIN32) { zSamples.length = 0; }
+  else if (zSamples.length) {
+    const down = zSamples.reduce((n, s) => n + (s.above ? 0 : 1), 0);
+    pct = Math.round(100 * down / zSamples.length);
+    top = pct <= 20;
   }
-  log('overlay', want ? 'SHOW' : 'HIDE');
+  if (top !== onTop || pct !== pushedDownPct) {
+    if (top !== onTop) log('overlayOnTop ->', top, 'pushedDownPct', pct, 'samples', zSamples.length);
+    onTop = top; pushedDownPct = pct;
+    pushStatus();
+  }
 }
 
 function updateAimPolling() {
@@ -348,14 +473,25 @@ function updateAimPolling() {
     }, 16);
   } else if (!want && aimTimer) {
     clearInterval(aimTimer); aimTimer = null;
-    if (aimHeld) { aimHeld = false; }
+    aimHeld = false;
+  }
+}
+
+// Fast topmost re-assert while the crosshair is visible over the focused game.
+function updateTopTimer() {
+  const want = HAVE_WIN32 && TOPMOST_MS > 0 && visible && game.focused && overlayReady;
+  if (want && !topTimer) {
+    topTimer = setInterval(() => { try { sampleZ(); assertTop(); } catch (err) { console.error('topmost error:', err); } }, TOPMOST_MS);
+  } else if (!want && topTimer) {
+    clearInterval(topTimer); topTimer = null;
   }
 }
 
 // Visibility + status from current state (no foreground query). Called by the tick and the aim poll.
 function evaluate() {
   const [vis, reason] = computeVisibility();
-  setShown(vis);
+  setVisible(vis);
+  updateTopTimer();
   if (reason !== lastReason) log('reason:', reason);
   lastReason = reason;
   if (reason !== (lastStatus && lastStatus.reason)) pushStatus();
@@ -366,13 +502,12 @@ function tick() {
     readForeground();
     updateAimPolling();
     evaluate();
-    if (shown) {
+    if (visible && overlayReady) {
       if (settings.display === 'game' && game.focused) placeOverlay(false);
-      assertTop(); // re-assert HWND_TOPMOST every tick while visible (cheap, no activation)
+      sampleZ();   // measure first, then re-assert, so pushes by the game are visible in the samples
+      assertTop(); // cheap, no activation
     }
-    // null = can't tell / no game window to compare with
-    const top = !shown ? false : (game.focused && HAVE_WIN32 ? win32.isAbove(overlayHwnd, game.hwnd) : null);
-    if (top !== onTop) { onTop = top; log('overlayOnTop ->', top); pushStatus(); }
+    updateOnTop();
   } catch (err) {
     console.error('tick error:', err);
   }
@@ -384,8 +519,11 @@ function buildStatus() {
     gameFocused: HAVE_WIN32 ? game.focused : null,
     gameFullscreen: game.focused ? game.fullscreen : null,
     gameElevated: game.running ? game.elevated : null,
-    overlayShown: shown,
+    gamePath: game.running ? game.path : null,
+    fsoDisabled: game.running ? game.fsoDisabled : null,
+    overlayShown: visible,
     overlayOnTop: onTop,
+    pushedDownPct,
     reason: lastReason
   };
 }
@@ -410,6 +548,7 @@ function setupIpc() {
     accel = typeof accel === 'string' ? accel.trim() : '';
     const res = registerToggleKey(accel);
     if (res.ok) {
+      hotkeyPaused = false;
       settings = S.normalize({ ...settings, toggleKey: accel });
       saveSoon();
       updateTrayMenu();
@@ -427,6 +566,7 @@ function setupIpc() {
       primary: d.id === primaryId
     }));
   });
+  ipcMain.on('pause-hotkey', (_e, paused) => setHotkeyPaused(paused));
   ipcMain.handle('get-status', () => buildStatus());
   ipcMain.handle('get-share-code', () => S.encodeShareCode(settings));
 }
@@ -451,7 +591,7 @@ app.whenReady().then(() => {
   const r = registerToggleKey(settings.toggleKey);
   if (!r.ok) console.error('Toggle key:', r.error);
   log('hotkey', settings.toggleKey, r.ok);
-  if (!process.env.CROSSHAIR_USER_DATA) applyLoginItem(); // test runs don't touch the real Run key
+  if (!TEST_USER_DATA && !process.env.CROSSHAIR_APPDATA) applyLoginItem(true); // test runs don't touch the real Run key
   screen.on('display-metrics-changed', () => placeOverlay(true));
   screen.on('display-added', () => placeOverlay(true));
   screen.on('display-removed', () => placeOverlay(true));
@@ -461,6 +601,7 @@ app.whenReady().then(() => {
   setInterval(tick, 250);
   setInterval(checkRunning, 3000);
   setInterval(pushStatus, 1000);
+  if (DEBUG) setInterval(() => { if (game.focused) log('z-order: onTop', onTop, 'pushedDownPct', pushedDownPct, 'samples', zSamples.length); }, 1000);
   tick();
   if (firstRun) openDashboard();
   const exitAfter = Number(process.env.CROSSHAIR_EXIT_AFTER);

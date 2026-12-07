@@ -16,6 +16,7 @@
 (function () {
   const SQRT1_2 = Math.SQRT1_2;
   const PIXEL_DOT_MAX = 6;   // dots up to this size are drawn as crisp pixel discs, bigger ones anti-aliased
+  const PIXEL_RING_MAX = 20; // rings up to this radius are rasterised per pixel (crisp), bigger ones anti-aliased
   const LINE_STYLES = new Set(['cross', 'cross_dot', 't_shape', 'circle', 'dot_circle', 'chevron', 'square']);
 
   function num(v, d) { v = Number(v); return Number.isFinite(v) ? v : d; }
@@ -89,6 +90,29 @@
     return m;
   }
 
+  // Crisp ring: a pixel is solid if at least half of it (4x4 samples) lies between radii ri and ro from P.
+  // Hard 0/1 alpha; computed from distances to P only, so it is exactly 4-way symmetric.
+  function pixelRing(c, px, py, ri, ro) {
+    ri = Math.max(0, ri);
+    const n = Math.ceil(ro) + 1, x0 = Math.floor(px) - n, y0 = Math.floor(py) - n;
+    const ri2 = ri * ri, ro2 = ro * ro;
+    for (let y = y0; y < y0 + 2 * n + 1; y++) {
+      let run = -1;
+      for (let x = x0; x <= x0 + 2 * n + 1; x++) {
+        let hit = 0;
+        if (x < x0 + 2 * n + 1) {
+          for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) {
+            const dx = x + (sx + 0.5) / 4 - px, dy = y + (sy + 0.5) / 4 - py, d2 = dx * dx + dy * dy;
+            if (d2 >= ri2 && d2 <= ro2) hit++;
+          }
+        }
+        const on = hit >= 8;
+        if (on && run < 0) run = x;
+        if (!on && run >= 0) { c.fillRect(run, y, x - run, 1); run = -1; }
+      }
+    }
+  }
+
   // Paint the elements at P = (px, py), grown by e px (e = 0 for the shape, outline thickness for the outline).
   function paint(c, els, px, py, e) {
     for (const el of els) {
@@ -111,6 +135,7 @@
           c.beginPath(); c.arc(px, py, el.r + e, 0, Math.PI * 2); c.fill();
           break;
         case 'ring':
+          if (el.r <= PIXEL_RING_MAX) { pixelRing(c, px, py, el.r - el.w / 2 - e, el.r + el.w / 2 + e); break; }
           c.lineWidth = el.w + 2 * e;
           c.beginPath(); c.arc(px, py, el.r, 0, Math.PI * 2); c.stroke();
           break;

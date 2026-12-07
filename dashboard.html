@@ -20,6 +20,9 @@
         <div class="status-sub" id="statusSub">&nbsp;</div>
       </div>
     </div>
+    <button type="button" class="fix-link" id="fixLink" aria-controls="helpBox" aria-expanded="false" hidden>
+      Can&rsquo;t see the crosshair in DayZ? <span class="fix-cta">Fix &rarr;</span>
+    </button>
     <div class="master">
       <span class="hotkey-hint"><kbd id="hintKey">F8</kbd> turns it on/off</span>
       <label class="switch switch-lg" title="Show the crosshair">
@@ -53,14 +56,29 @@
         </div>
       </div>
 
-      <div class="help-box" id="helpBox" hidden>
-        <div class="help-icon" aria-hidden="true">!</div>
-        <div>
-          <strong>Crosshair hidden by exclusive fullscreen?</strong>
-          <p>In DayZ: <b>Settings &gt; Video &gt; Display Mode = Windowed</b>, at your full resolution. It looks the same as fullscreen and the crosshair stays on top.</p>
+      <section class="help-box" id="helpBox" aria-labelledby="helpTitle" hidden>
+        <div class="help-head">
+          <div class="help-icon" aria-hidden="true">!</div>
+          <strong id="helpTitle">Crosshair not showing over DayZ?</strong>
+          <button type="button" class="icon-btn" id="helpClose" aria-label="Hide these steps">&times;</button>
         </div>
-        <button type="button" class="icon-btn" id="helpClose" aria-label="Dismiss">&times;</button>
-      </div>
+        <ol class="help-steps">
+          <li id="stepFso">
+            <span class="fso-flag" id="fsoFlag" hidden>Needs changing on your PC</span>
+            Right-click <b>DayZ_x64.exe</b> &rarr; <b>Properties</b> &rarr; <b>Compatibility</b> &rarr; untick
+            <b>&ldquo;Disable fullscreen optimizations&rdquo;</b> &rarr; restart DayZ.
+            <div class="path-row" id="pathRow" hidden>
+              <code class="game-path" id="gamePath"></code>
+              <button type="button" class="btn btn-ghost btn-sm" id="copyPath">Copy path</button>
+            </div>
+          </li>
+          <li>
+            Still hidden? In DayZ: <b>Settings &rarr; Video &rarr; Display Mode = Windowed</b> at your full resolution.
+            It is nearly the same as fullscreen (you may see a title bar).
+          </li>
+        </ol>
+        <div class="msg" id="helpMsg" aria-live="polite"></div>
+      </section>
 
       <div class="card presets-card">
         <div class="card-head">
@@ -98,32 +116,6 @@
       <div class="card">
         <div class="card-head"><h2>Shape</h2></div>
         <div class="fields" id="shapeFields"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-head"><h2>Colour</h2></div>
-        <div class="swatch-row" id="swatches" role="group" aria-label="Colour"></div>
-        <div class="fields" id="colourFields"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <h2>Outline</h2>
-          <label class="switch" title="Dark edge so the crosshair reads on snow and sky">
-            <input type="checkbox" role="switch" id="outline" aria-label="Outline on/off">
-            <span class="switch-track"><span class="switch-thumb"></span></span>
-          </label>
-        </div>
-        <p class="hint">A thin dark edge keeps the crosshair readable on snow and bright sky.</p>
-        <div class="fields" id="outlineFields"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <h2>Position</h2>
-          <button type="button" class="btn btn-ghost btn-sm" id="centre">Reset to centre</button>
-        </div>
-        <div class="fields" id="positionFields"></div>
       </div>
 
       <div class="card">
@@ -177,6 +169,32 @@
           </div>
           <span class="switch"><input type="checkbox" role="switch" id="launchAtStartup"><span class="switch-track"><span class="switch-thumb"></span></span></span>
         </label>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Colour</h2></div>
+        <div class="swatch-row" id="swatches" role="group" aria-label="Colour"></div>
+        <div class="fields" id="colourFields"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Outline</h2>
+          <label class="switch" title="Dark edge so the crosshair reads on snow and sky">
+            <input type="checkbox" role="switch" id="outline" aria-label="Outline on/off">
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </label>
+        </div>
+        <p class="hint">A thin dark edge keeps the crosshair readable on snow and bright sky.</p>
+        <div class="fields" id="outlineFields"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Position</h2>
+          <button type="button" class="btn btn-ghost btn-sm" id="centre">Reset to centre</button>
+        </div>
+        <div class="fields" id="positionFields"></div>
       </div>
 
       <footer class="foot" id="foot">

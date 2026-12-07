@@ -40,6 +40,10 @@
       received = true;
       render();
     });
+    // main keeps the window shown and toggles visibility here. Drawing continues while hidden, so showing is instant.
+    ipcRenderer.on('overlay-visible', (_event, visible) => {
+      canvas.style.visibility = visible ? 'visible' : 'hidden';
+    });
     window.addEventListener('resize', render);
     // devicePixelRatio changes (moved to a monitor with other scaling) don't always fire resize
     (function watchDpr() {

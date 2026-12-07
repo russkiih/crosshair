@@ -16,8 +16,8 @@
   let status = null;           // last status from main
   let displays = [];
   let backdrop = 'snow';
-  let helpDismissed = false;
-  let helpShownAt = 0;
+  let helpOpen = false;        // help box expanded
+  let helpAutoDone = false;    // auto-expanded once for the current problem; the user may close it
 
   // ---------- Static data ----------
   const STYLE_LABELS = {
@@ -205,22 +205,23 @@
     const ctx = sizeCanvas(pv, pvW, pvH);
     ctx.clearRect(0, 0, pvW, pvH);
     ctx.drawImage(getBackdrop(backdrop, pvW, pvH), 0, 0, pvW, pvH);
-    const cx = Math.round(pvW / 2) + S.offsetX, cy = Math.round(pvH / 2) + S.offsetY;
+    // Screen centre. CrosshairRender.draw adds offsetX/offsetY itself, so pass the true centre.
+    const bx = Math.round(pvW / 2), by = Math.round(pvH / 2);
     if (S.offsetX || S.offsetY) {
       // faint marker for true screen centre
-      const mx = Math.round(pvW / 2) + 0.5, my = Math.round(pvH / 2) + 0.5;
-      ctx.strokeStyle = backdrop === 'snow' || backdrop === 'sky' ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.25)';
+      const mx = bx + 0.5, my = by + 0.5;
+      ctx.strokeStyle = backdrop === 'snow' || backdrop === 'sky' ? 'rgba(0,0,0,0.45)' : 'rgba(255,255,255,0.45)';
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(mx - 4, my); ctx.lineTo(mx + 5, my); ctx.moveTo(mx, my - 4); ctx.lineTo(mx, my + 5); ctx.stroke();
     }
-    const ok = drawCrosshair(ctx, S, cx, cy, 1);
+    const ok = drawCrosshair(ctx, S, bx, by, 1);
     if (!ok) {
       ctx.fillStyle = 'rgba(10,12,16,0.75)';
       ctx.fillRect(pvW / 2 - 130, pvH / 2 - 18, 260, 36);
       ctx.fillStyle = '#e6e8ec'; ctx.font = '12px "Segoe UI", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('Preview unavailable (renderer not loaded)', pvW / 2, pvH / 2);
     }
-    drawZoom(cx, cy);
+    drawZoom(bx + S.offsetX, by + S.offsetY);
   }
 
   function drawZoom(cx, cy) {
@@ -290,7 +291,7 @@
     const cv = document.createElement('canvas');
     cv.setAttribute('aria-hidden', 'true');
     const ctx = sizeCanvas(cv, 20, 20);
-    const b = boundsOf(s);
+    const b = boundsOf({ ...S, ...s, offsetX: 0, offsetY: 0 });
     const scale = b > 9 ? Math.max(0.3, 9 / b) : 1;
     if (!drawCrosshair(ctx, { ...S, ...s, offsetX: 0, offsetY: 0 }, 10, 10, scale)) {
       ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(10, 10, 3, 0, Math.PI * 2); ctx.fill();
@@ -517,7 +518,7 @@
     Insert: 'Insert', Delete: 'Delete', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
     ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Backspace: 'Backspace', Enter: 'Return',
     NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummult', NumpadDivide: 'numdiv', NumpadDecimal: 'numdec',
-    Pause: 'Pause', ScrollLock: 'Scrolllock', PrintScreen: 'PrintScreen'
+    ScrollLock: 'Scrolllock', PrintScreen: 'PrintScreen'
   };
   function codeToKey(code) {
     if (/^F\d{1,2}$/.test(code)) return code;
@@ -530,7 +531,16 @@
 
   let capturing = false;
   const keyBtn = $('keyCapture');
+  // While capturing, main un-registers the global hotkey so the current key (e.g. F8) can be pressed here.
+  function pauseHotkey(on) { if (ipcRenderer) ipcRenderer.send('pause-hotkey', !!on); }
+  let keyMsgTimer = 0;
+  function keyMsg(text) {
+    $('keyMsg').textContent = text || '';
+    clearTimeout(keyMsgTimer);
+    if (text) keyMsgTimer = setTimeout(() => { $('keyMsg').textContent = ''; }, 5000);
+  }
   function stopCapture() {
+    if (capturing) pauseHotkey(false);
     capturing = false;
     keyBtn.classList.remove('capturing');
     keyBtn.textContent = prettyKey(S.toggleKey);
@@ -538,7 +548,8 @@
   keyBtn.addEventListener('click', () => {
     if (capturing) { stopCapture(); return; }
     capturing = true;
-    $('keyMsg').textContent = '';
+    pauseHotkey(true);
+    keyMsg('');
     keyBtn.classList.add('capturing');
     keyBtn.textContent = 'Press a key…';
   });
@@ -553,9 +564,10 @@
       return;
     }
     const key = codeToKey(e.code);
-    if (!key) { $('keyMsg').textContent = 'That key can’t be used. Try an F-key.'; return; }
+    if (!key) { keyMsg('That key can’t be used. Try an F-key.'); return; }
     const accel = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', key].filter(Boolean).join('+');
     capturing = false;
+    pauseHotkey(false);
     keyBtn.classList.remove('capturing');
     keyBtn.textContent = prettyKey(accel);
     let res = { ok: true };
@@ -564,10 +576,10 @@
       catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
     }
     if (res && res.ok) {
-      $('keyMsg').textContent = '';
+      keyMsg('');
       commit({ toggleKey: accel });
     } else {
-      $('keyMsg').textContent = (res && res.error) || ('Windows would not let us use ' + prettyKey(accel) + '. Another app may own it. Try a different key.');
+      keyMsg((res && res.error) || ('Windows would not let us use ' + prettyKey(accel) + '. Another app may own it. Try a different key.'));
       keyBtn.textContent = prettyKey(S.toggleKey);
     }
   });
@@ -610,6 +622,8 @@
       if (ipcRenderer) ipcRenderer.send('update-settings', S);
     } catch (err) { console.error('reset-settings failed', err); }
     syncUI({ redrawTiles: true, rebuildShape: true });
+    keyMsg('');
+    $('importCode').value = '';
     flash('Settings reset to defaults.');
   });
 
@@ -651,14 +665,44 @@
     $('enabledLabel').textContent = S.enabled ? 'On' : 'Off';
     $('hintKey').textContent = key;
 
-    // Fullscreen help: the crosshair should be showing but is not above DayZ
-    const problem = !!(status && S.enabled && status.gameRunning && status.gameFullscreen && status.overlayShown && status.overlayOnTop === false);
-    const now = Date.now();
-    if (problem) helpShownAt = now;
-    const show = !helpDismissed && (problem || (helpShownAt && now - helpShownAt < 10000));
-    if ($('helpBox').hidden === show) { $('helpBox').hidden = !show; scheduleDraw(); }
+    renderHelp();
   }
-  $('helpClose').addEventListener('click', () => { helpDismissed = true; $('helpBox').hidden = true; scheduleDraw(); });
+
+  // ---------- "Can't see the crosshair in DayZ?" help ----------
+  function setHelpOpen(open) {
+    helpOpen = !!open;
+    $('fixLink').setAttribute('aria-expanded', String(helpOpen));
+    if ($('helpBox').hidden === helpOpen) { $('helpBox').hidden = !helpOpen; scheduleDraw(); }
+  }
+  function renderHelp() {
+    const st = status || {};
+    const fso = st.fsoDisabled === true;
+    // Strong signs the crosshair is under the game: our window is not above it, or Windows FSO is switched off for DayZ
+    const problem = fso || !!(S.enabled && st.gameRunning && st.gameFullscreen && st.overlayShown && st.overlayOnTop === false);
+    $('fixLink').hidden = !(st.gameFullscreen || fso || helpOpen);
+    if (problem && !helpAutoDone) { helpAutoDone = true; setHelpOpen(true); }
+    if (!problem) helpAutoDone = false;
+    $('fsoFlag').hidden = !fso;
+    const path = typeof st.gamePath === 'string' ? st.gamePath.trim() : '';
+    $('pathRow').hidden = !path;
+    const code = $('gamePath');
+    if (code.dataset.path !== path) {
+      code.dataset.path = path; code.title = path; code.textContent = '';
+      const bdo = document.createElement('bdo'); bdo.dir = 'ltr'; bdo.textContent = path; // ellipsis on the left, file name stays visible
+      code.appendChild(bdo);
+    }
+  }
+  $('fixLink').addEventListener('click', () => setHelpOpen(!helpOpen));
+  $('helpClose').addEventListener('click', () => { setHelpOpen(false); $('fixLink').focus(); });
+  $('copyPath').addEventListener('click', async () => {
+    const path = $('gamePath').dataset.path || '';
+    const m = $('helpMsg');
+    try {
+      if (clipboard) clipboard.writeText(path); else await navigator.clipboard.writeText(path);
+      m.textContent = 'Path copied. Paste it in File Explorer’s address bar to find the file.';
+    } catch { m.textContent = 'Could not copy. Select the path and press Ctrl+C.'; }
+    setTimeout(() => { m.textContent = ''; }, 5000);
+  });
 
   // ---------- Sync everything from S ----------
   function syncUI({ redrawTiles = false, rebuildShape = false } = {}) {
@@ -710,6 +754,6 @@
       catch (err) { console.warn('get-displays failed', err); }
       renderDisplays();
     })();
-    setInterval(renderStatus, 2000); // lets the help box time out after the problem clears
+    window.addEventListener('beforeunload', () => { if (capturing) pauseHotkey(false); });
   }
 })();
