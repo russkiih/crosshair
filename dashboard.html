@@ -24,7 +24,7 @@
       Can&rsquo;t see the crosshair in DayZ? <span class="fix-cta">Fix &rarr;</span>
     </button>
     <div class="master">
-      <span class="hotkey-hint"><kbd id="hintKey">F8</kbd> turns it on/off</span>
+      <span class="hotkey-hint"><kbd id="hintKey">F8</kbd><span class="hint-long"> turns it on/off</span><span class="hint-short"> on/off</span></span>
       <label class="switch switch-lg" title="Show the crosshair">
         <input type="checkbox" role="switch" id="enabled" aria-label="Crosshair on/off">
         <span class="switch-track"><span class="switch-thumb"></span></span>
@@ -38,7 +38,7 @@
     <section class="col col-left" aria-label="Preview and presets">
       <div class="card preview-card">
         <div class="preview-head">
-          <h2>Preview</h2>
+          <h2>Preview <span class="h2-note">real size</span></h2>
           <div class="seg" role="group" aria-label="Preview background" id="backdrops">
             <button type="button" data-bg="snow" aria-pressed="true">Snow</button>
             <button type="button" data-bg="forest" aria-pressed="false">Forest</button>
@@ -50,9 +50,8 @@
           <canvas id="preview" aria-label="Crosshair preview at real size"></canvas>
           <div class="zoom">
             <canvas id="zoom" aria-label="Zoomed pixel view"></canvas>
-            <span class="zoom-label">&times;6 pixels</span>
+            <span class="zoom-label">&times;6</span>
           </div>
-          <span class="stage-note">Real size</span>
         </div>
       </div>
 
@@ -65,6 +64,7 @@
         <ol class="help-steps">
           <li id="stepFso">
             <span class="fso-flag" id="fsoFlag" hidden>Needs changing on your PC</span>
+            <span class="fso-check" id="fsoCheck" hidden>Check:</span>
             Right-click <b>DayZ_x64.exe</b> &rarr; <b>Properties</b> &rarr; <b>Compatibility</b> &rarr; untick
             <b>&ldquo;Disable fullscreen optimizations&rdquo;</b> &rarr; restart DayZ.
             <div class="path-row" id="pathRow" hidden>
@@ -72,11 +72,12 @@
               <button type="button" class="btn btn-ghost btn-sm" id="copyPath">Copy path</button>
             </div>
           </li>
-          <li>
-            Still hidden? In DayZ: <b>Settings &rarr; Video &rarr; Display Mode = Windowed</b> at your full resolution.
-            It is nearly the same as fullscreen (you may see a title bar).
+          <li id="stepWin">
+            <span id="winPrefix">Still hidden? </span>In DayZ: <b>Settings &rarr; Video &rarr; Display Mode = Windowed</b> at your full resolution.
+            It is nearly the same as fullscreen (you may see a title bar), and the crosshair follows the game window automatically.
           </li>
         </ol>
+        <p class="help-ok" id="fsoOk" hidden>&#10003; Fullscreen optimizations: OK on your PC</p>
         <div class="msg" id="helpMsg" aria-live="polite"></div>
       </section>
 

@@ -11,7 +11,7 @@
 //   CROSSHAIR_TOPMOST_MS=50                          fast topmost re-assert period (0 = off; for before/after tests)
 //   CROSSHAIR_EXIT_AFTER=8000                        quit cleanly after N ms (automated test runs)
 
-const { app, BrowserWindow, Tray, Menu, ipcMain, globalShortcut, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, globalShortcut, screen, clipboard } = require('electron');
 const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -239,11 +239,27 @@ function createOverlay() {
   overlay.setMenu(null);
   overlayHwnd = HAVE_WIN32 ? win32.hwndFromBuffer(overlay.getNativeWindowHandle()) : 0;
   overlay.loadFile(path.join(__dirname, 'index.html'));
-  overlay.webContents.on('did-finish-load', () => { sendOverlay(); sendVisible(); ensureOverlayShown(); });
-  overlay.webContents.on('render-process-gone', (_e, d) => console.error('overlay renderer gone:', d.reason));
+  overlay.webContents.on('did-finish-load', () => {
+    lastCenterJson = undefined; // force a resend to the fresh page
+    sendOverlay(); sendVisible(); sendCenter(); ensureOverlayShown();
+  });
+  overlay.webContents.on('render-process-gone', (_e, d) => {
+    console.error('overlay renderer gone:', d.reason);
+    if (isQuitting || !overlay || overlay.isDestroyed()) return;
+    const now = Date.now();
+    overlayCrashes = overlayCrashes.filter(t => now - t < 60000);
+    overlayCrashes.push(now);
+    if (overlayCrashes.length > 5) { console.error('overlay keeps crashing; not reloading again for now'); return; }
+    // Reload the page; did-finish-load resends settings, visibility and centre.
+    setTimeout(() => {
+      if (overlay && !overlay.isDestroyed()) { log('overlay renderer reload'); overlay.webContents.reload(); }
+    }, 300);
+  });
   overlay.on('closed', () => { overlay = null; overlayHwnd = 0; overlayReady = false; });
   log('overlay hwnd', overlayHwnd);
 }
+
+let overlayCrashes = [];
 
 function sendOverlay() {
   if (overlay && !overlay.isDestroyed()) overlay.webContents.send('update-crosshair', settings);
@@ -300,9 +316,11 @@ function updateTrayMenu() {
 
 // ---------- game watcher ----------
 const game = {
-  running: false, focused: false, fullscreen: false, elevated: null,
-  hwnd: 0, pid: 0, rect: null, path: null, fsoDisabled: null
+  running: false, focused: false, fullscreen: null, elevated: null,
+  hwnd: 0, pid: 0, rect: null, path: null, fsoDisabled: null,
+  center: null // client-area centre in overlay CSS px when the game is windowed, else null
 };
+let lastCenterJson;
 // The overlay window is shown once (showInactive) and then stays shown: hiding/showing a topmost
 // window on every alt-tab is what caused churn. Visibility is a flag sent to the page as
 // 'overlay-visible', which blanks or draws the canvas.
@@ -323,6 +341,11 @@ const Z_WINDOW_MS = 5000;
 // How often to re-assert HWND_TOPMOST while the game is focused. CROSSHAIR_TOPMOST_MS is for tests
 // (0 = off, only the 250 ms tick re-asserts).
 const TOPMOST_MS = process.env.CROSSHAIR_TOPMOST_MS != null ? Number(process.env.CROSSHAIR_TOPMOST_MS) : 50;
+const TOPMOST_FAST_MS = 16;     // used while something is pushing us down
+const FAST_HOLD_MS = 2000;      // stay fast until no push seen for this long
+const Z_MIN_SPAN_MS = 1000;     // need >= 1 s ...
+const Z_MIN_SAMPLES = 10;       // ... and >= 10 samples before reporting overlayOnTop
+let lastPushAt = 0;
 
 function nameOfPid(pid) {
   if (nameCache.has(pid)) return nameCache.get(pid);
@@ -372,6 +395,7 @@ function checkRunning() {
   if (r && game.pid !== r.pid) onGameProcess(r.pid);
   if (!r) {
     game.pid = 0; game.elevated = null; game.hwnd = 0; game.path = null; game.fsoDisabled = null;
+    game.fullscreen = null; game.center = null; sendCenter();
     if (was) nameCache.clear(); // PIDs get reused; forget names once the game is gone
   }
   if (was !== game.running) { log('gameRunning ->', game.running); pushStatus(); }
@@ -394,10 +418,39 @@ function readForeground() {
       const m = win32.monitorRect(fg);
       game.rect = r;
       game.fullscreen = !!(r && m && r.x === m.x && r.y === m.y && r.width === m.width && r.height === m.height);
+      game.center = game.fullscreen ? null : clientCenter(fg);
+      sendCenter();
     }
   }
   if (focused !== game.focused) log('gameFocused ->', focused, 'fg', fg, focused ? JSON.stringify(game.rect) : '');
   game.focused = focused;
+}
+
+// Windowed game: centre of its client area (excludes title bar/borders), converted from physical
+// screen pixels to DIP and made relative to the overlay window. null when unknown.
+function clientCenter(hwnd) {
+  const c = win32.clientRectOnScreen(hwnd);
+  if (!c || !overlay || overlay.isDestroyed() || c.width <= 0 || c.height <= 0) return null;
+  let p = { x: c.x + c.width / 2, y: c.y + c.height / 2 };
+  try {
+    const tl = screen.screenToDipPoint({ x: c.x, y: c.y });
+    const br = screen.screenToDipPoint({ x: c.x + c.width, y: c.y + c.height });
+    p = { x: (tl.x + br.x) / 2, y: (tl.y + br.y) / 2 };
+  } catch { }
+  const b = overlay.getBounds();
+  const x = p.x - b.x, y = p.y - b.y;
+  if (x < 0 || y < 0 || x > b.width || y > b.height) return null; // game is on another display
+  return { x, y };
+}
+
+function sendCenter() {
+  const json = JSON.stringify(game.center);
+  if (json === lastCenterJson) return;
+  lastCenterJson = json;
+  if (overlay && !overlay.isDestroyed() && !overlay.webContents.isLoading()) {
+    overlay.webContents.send('overlay-center', game.center);
+    log('overlay-center', json);
+  } else lastCenterJson = undefined;
 }
 
 function computeVisibility() {
@@ -435,6 +488,8 @@ function setVisible(want) {
   if (want === visible) return;
   visible = want;
   sendVisible();
+  // Fresh measurement for each shown period (old samples/values are from a different state).
+  onTop = null; pushedDownPct = null; zSamples.length = 0;
   if (want) { placeOverlay(false); assertTop(); }
   log('crosshair', want ? 'VISIBLE' : 'BLANK');
 }
@@ -444,22 +499,24 @@ function sampleZ() {
   const above = win32.isAbove(overlayHwnd, game.hwnd);
   if (above === null) return;
   const now = Date.now();
+  if (!above) lastPushAt = now;
   zSamples.push({ t: now, above });
   while (zSamples.length && now - zSamples[0].t > Z_WINDOW_MS) zSamples.shift();
 }
 
 function updateOnTop() {
   let top = null, pct = null;
-  if (!visible) { top = false; zSamples.length = 0; }
-  else if (!game.focused || !HAVE_WIN32) { zSamples.length = 0; }
-  else if (zSamples.length) {
+  if (!visible || !game.focused || !HAVE_WIN32) { zSamples.length = 0; }
+  else if (zSamples.length >= Z_MIN_SAMPLES && zSamples[zSamples.length - 1].t - zSamples[0].t >= Z_MIN_SPAN_MS) {
     const down = zSamples.reduce((n, s) => n + (s.above ? 0 : 1), 0);
     pct = Math.round(100 * down / zSamples.length);
-    top = pct <= 20;
+    // covered when pushed down >20% of the time; hysteresis (back to on-top at <=10%) stops flapping
+    top = onTop === false ? pct <= 10 : pct <= 20;
   }
   if (top !== onTop || pct !== pushedDownPct) {
     if (top !== onTop) log('overlayOnTop ->', top, 'pushedDownPct', pct, 'samples', zSamples.length);
     onTop = top; pushedDownPct = pct;
+    updateReason();
     pushStatus();
   }
 }
@@ -481,20 +538,41 @@ function updateAimPolling() {
 function updateTopTimer() {
   const want = HAVE_WIN32 && TOPMOST_MS > 0 && visible && game.focused && overlayReady;
   if (want && !topTimer) {
-    topTimer = setInterval(() => { try { sampleZ(); assertTop(); } catch (err) { console.error('topmost error:', err); } }, TOPMOST_MS);
+    // 50 ms normally; 16 ms while the game is pushing us down (and for 2 s after the last push).
+    let fast = false;
+    const run = () => {
+      try { sampleZ(); assertTop(); } catch (err) { console.error('topmost error:', err); }
+      const f = Date.now() - lastPushAt < FAST_HOLD_MS;
+      if (f !== fast) { fast = f; log('topmost re-assert', f ? `${TOPMOST_FAST_MS} ms (being pushed down)` : `${TOPMOST_MS} ms`); }
+      topTimer = setTimeout(run, f ? Math.min(TOPMOST_FAST_MS, TOPMOST_MS) : TOPMOST_MS);
+    };
+    topTimer = setTimeout(run, TOPMOST_MS);
   } else if (!want && topTimer) {
-    clearInterval(topTimer); topTimer = null;
+    clearTimeout(topTimer); topTimer = null;
   }
 }
 
 // Visibility + status from current state (no foreground query). Called by the tick and the aim poll.
+let baseReason = '';
 function evaluate() {
   const [vis, reason] = computeVisibility();
   setVisible(vis);
   updateTopTimer();
-  if (reason !== lastReason) log('reason:', reason);
-  lastReason = reason;
-  if (reason !== (lastStatus && lastStatus.reason)) pushStatus();
+  baseReason = reason;
+  updateReason();
+  if (lastReason !== (lastStatus && lastStatus.reason)) pushStatus();
+}
+
+// Final status reason + level ('ok' | 'warn' | 'off'), consistent with overlayOnTop.
+let level = 'off';
+function updateReason() {
+  let reason = baseReason, lv = visible ? 'ok' : 'off';
+  if (visible && onTop === false) {
+    reason = `Shown, but DayZ is covering the crosshair (${pushedDownPct}% of the time)`;
+    lv = 'warn';
+  }
+  if (reason !== lastReason) log('reason:', reason, `[${lv}]`);
+  lastReason = reason; level = lv;
 }
 
 function tick() {
@@ -517,13 +595,14 @@ function buildStatus() {
   return {
     gameRunning: HAVE_WIN32 ? game.running : null,
     gameFocused: HAVE_WIN32 ? game.focused : null,
-    gameFullscreen: game.focused ? game.fullscreen : null,
+    gameFullscreen: game.running ? game.fullscreen : null, // last known while running
     gameElevated: game.running ? game.elevated : null,
     gamePath: game.running ? game.path : null,
     fsoDisabled: game.running ? game.fsoDisabled : null,
     overlayShown: visible,
     overlayOnTop: onTop,
     pushedDownPct,
+    level,
     reason: lastReason
   };
 }
@@ -568,6 +647,10 @@ function setupIpc() {
   });
   ipcMain.on('pause-hotkey', (_e, paused) => setHotkeyPaused(paused));
   ipcMain.handle('get-status', () => buildStatus());
+  ipcMain.handle('copy-text', async (_e, text) => {
+    try { await clipboard.writeText(String(text ?? '')); return true; } // may return a Promise in newer Electron
+    catch (err) { console.error('copy-text failed:', err.message); return false; }
+  });
   ipcMain.handle('get-share-code', () => S.encodeShareCode(settings));
 }
 

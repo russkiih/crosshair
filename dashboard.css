@@ -66,6 +66,8 @@ h2 { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: 
 .status-sub { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .master { display: flex; align-items: center; gap: 14px; flex: 0 0 auto; }
 .hotkey-hint { color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.hint-short { display: none; }
+.h2-note { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--text-3); margin-left: 6px; }
 kbd {
   font-family: var(--mono); font-size: 11px; padding: 2px 6px; border-radius: 5px;
   background: var(--surface-3); border: 1px solid var(--border-strong); border-bottom-width: 2px; color: var(--text);
@@ -97,18 +99,19 @@ kbd {
 .preview-stage { position: relative; flex: 1 1 auto; min-height: 170px; border-radius: var(--radius-sm); overflow: hidden; background: #000; border: 1px solid var(--border); }
 #preview { position: absolute; left: 0; top: 0; display: block; }
 .zoom {
-  position: absolute; right: 8px; bottom: 8px; width: 122px; height: 122px;
+  position: absolute; right: 8px; bottom: 8px; width: 110px; height: 110px;
   border-radius: 8px; overflow: hidden; border: 1px solid rgba(255,255,255,0.35);
   box-shadow: 0 6px 20px rgba(0,0,0,0.45);
   background: #000;
 }
-#zoom { display: block; width: 120px; height: 120px; }
-.zoom-label, .stage-note {
+#zoom { display: block; width: 108px; height: 108px; }
+.zoom.left { left: 8px; right: auto; }
+.zoom.top { top: 8px; bottom: auto; }
+.zoom-label {
   position: absolute; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 5px;
   background: rgba(10, 12, 16, 0.78); color: #e6e8ec; pointer-events: none;
 }
 .zoom-label { left: 5px; top: 5px; font-size: 10.5px; padding: 1px 6px; }
-.stage-note { left: 10px; bottom: 10px; }
 
 /* Segmented control */
 .seg { display: inline-flex; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
@@ -138,6 +141,8 @@ kbd {
 .help-steps li { padding-left: 4px; }
 .help-steps li::marker { color: var(--warn); font-weight: 700; }
 .help-steps b { color: #fff; font-weight: 600; }
+.fso-check { font-weight: 700; color: var(--warn); margin-right: 2px; }
+.help-ok { margin: 8px 0 0 4px; font-size: 12.5px; color: var(--accent); }
 .fso-flag { display: inline-block; font-size: 11px; font-weight: 700; color: #1a1405; background: var(--warn); border-radius: 4px; padding: 0 6px; margin-right: 4px; }
 .path-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; }
 .game-path {
@@ -314,7 +319,9 @@ select option { background: var(--surface-2); }
 /* ---------- Narrow window (860 px) ---------- */
 @media (max-width: 920px) {
   .layout { gap: 12px; padding: 12px; }
-  .hotkey-hint { display: none; }
+  .hint-long { display: none; }
+  .hint-short { display: inline; }
+  .fix-link { padding: 0 10px; }
   .field { grid-template-columns: 84px minmax(0, 1fr) auto; gap: 8px; }
   .color-line { grid-template-columns: 84px auto; }
 }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'">
-  <title>DayZ Crosshair</title>
+  <title>DayZ Crosshair Overlay</title>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
     canvas { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; pointer-events: none; display: block; }
@@ -19,6 +19,14 @@
     const ctx = canvas.getContext('2d');
     let settings = window.CrosshairSettings.normalize({ version: 2 });
     let received = false;   // draw nothing until main sends the real settings
+    let centre = null;      // {x, y} in CSS px from main (windowed game's client centre), or null = window centre
+
+    function centrePoint() {
+      if (centre && Number.isFinite(Number(centre.x)) && Number.isFinite(Number(centre.y))) {
+        return { cx: Math.floor(Number(centre.x)), cy: Math.floor(Number(centre.y)) };
+      }
+      return { cx: Math.floor(window.innerWidth / 2), cy: Math.floor(window.innerHeight / 2) };
+    }
 
     function render() {
       const dpr = window.devicePixelRatio || 1;
@@ -28,11 +36,8 @@
       ctx.clearRect(0, 0, w, h);
       if (!received) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      window.CrosshairRender.draw(ctx, settings, {
-        cx: Math.floor(window.innerWidth / 2),
-        cy: Math.floor(window.innerHeight / 2),
-        scale: 1
-      });
+      const { cx, cy } = centrePoint();
+      window.CrosshairRender.draw(ctx, settings, { cx, cy, scale: 1 });
     }
 
     ipcRenderer.on('update-crosshair', (_event, s) => {
@@ -43,6 +48,13 @@
     // main keeps the window shown and toggles visibility here. Drawing continues while hidden, so showing is instant.
     ipcRenderer.on('overlay-visible', (_event, visible) => {
       canvas.style.visibility = visible ? 'visible' : 'hidden';
+    });
+    // Centre of the game's client area when DayZ runs windowed; null = centre of this window.
+    ipcRenderer.on('overlay-center', (_event, c) => {
+      const next = c && typeof c === 'object' ? { x: c.x, y: c.y } : null;
+      if (JSON.stringify(next) === JSON.stringify(centre)) return;
+      centre = next;
+      render();
     });
     window.addEventListener('resize', render);
     // devicePixelRatio changes (moved to a monitor with other scaling) don't always fire resize

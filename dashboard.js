@@ -17,7 +17,7 @@
   let displays = [];
   let backdrop = 'snow';
   let helpOpen = false;        // help box expanded
-  let helpAutoDone = false;    // auto-expanded once for the current problem; the user may close it
+  let helpAutoDone = '';       // problem kind ('fso' | 'covered') the help was last auto-opened for
 
   // ---------- Static data ----------
   const STYLE_LABELS = {
@@ -191,7 +191,7 @@
 
   // ---------- Preview ----------
   const stage = $('stage'), pv = $('preview'), zv = $('zoom');
-  const ZOOM = 6, ZOOM_SRC = 20, ZOOM_PX = ZOOM * ZOOM_SRC; // 120 CSS px
+  const ZOOM = 6, ZOOM_SRC = 18, ZOOM_PX = ZOOM * ZOOM_SRC; // 108 CSS px
   let pvW = 0, pvH = 0, rafId = 0;
 
   function scheduleDraw() {
@@ -222,6 +222,10 @@
       ctx.fillText('Preview unavailable (renderer not loaded)', pvW / 2, pvH / 2);
     }
     drawZoom(bx + S.offsetX, by + S.offsetY);
+    // Keep the pixel inset in the corner away from the crosshair so an offset never hides under it
+    const zb = zv.parentElement;
+    zb.classList.toggle('left', S.offsetX > 0);
+    zb.classList.toggle('top', S.offsetY > 0);
   }
 
   function drawZoom(cx, cy) {
@@ -489,11 +493,19 @@
     flashTimer = setTimeout(() => { m.textContent = ''; }, 3500);
   }
 
+  // Copy through main (contract: invoke('copy-text')); fall back to Electron/Web clipboard in older builds
+  async function copyText(text) {
+    if (ipcRenderer) {
+      try { if (await ipcRenderer.invoke('copy-text', text)) return; } catch { /* handler missing: fall back */ }
+    }
+    if (clipboard) { clipboard.writeText(text); return; }
+    await navigator.clipboard.writeText(text);
+  }
+
   $('copyCode').addEventListener('click', async () => {
     const code = encodeShareCode(S);
     try {
-      if (clipboard) clipboard.writeText(code);
-      else await navigator.clipboard.writeText(code);
+      await copyText(code);
       flash('Share code copied. Paste it to a friend.');
     } catch {
       $('importCode').value = code;
@@ -505,7 +517,10 @@
     const code = $('importCode').value.trim();
     if (!code) { flash('Paste a code that starts with DZX1-', true); return; }
     const look = decodeShareCode(code);
-    if (!look) { flash('That code is not valid. It should start with DZX1-', true); return; }
+    if (!look) {
+      flash(/^DZX1-/i.test(code) ? 'That code is damaged or incomplete. Copy the whole code and try again.' : 'That isn\u2019t a share code. It should start with DZX1-', true);
+      return;
+    }
     commit({ ...look }, { redrawTiles: true, rebuildShape: true });
     $('importCode').value = '';
     flash('Look imported.');
@@ -641,25 +656,47 @@
     const dot = $('statusDot'), main = $('statusMain'), sub = $('statusSub');
     const key = prettyKey(S.toggleKey);
     dot.className = 'status-dot';
-    let headline, detail = '';
+    let headline, detail = '', tone = '';
+    const st = status;
+    const runningDetail = (x) => x.gameRunning ? (x.gameFullscreen ? 'DayZ is fullscreen' : 'DayZ is in a window') : 'DayZ not running';
     if (!S.enabled) {
       headline = 'Crosshair is off';
       detail = `Press ${key} or flip the switch to turn it on.`;
-    } else if (!status) {
-      headline = 'Checking for DayZ…';
-    } else if (status.overlayShown) {
-      dot.classList.add('on');
-      headline = status.gameRunning ? 'DayZ detected, crosshair showing' : 'Crosshair showing';
-      detail = status.gameRunning ? (status.gameFullscreen ? 'DayZ is fullscreen' : 'DayZ is in a window') : 'DayZ not running';
-      if (status.reason && !/showing/i.test(status.reason)) detail = status.reason;
-    } else if (!status.gameRunning) {
+    } else if (!st) {
+      headline = 'Checking for DayZ\u2026';
+    } else if (st.level === 'ok' || st.level === 'warn' || st.level === 'off') {
+      // main decides the level; we only word it
+      if (st.level === 'ok') {
+        tone = 'on';
+        headline = st.gameRunning ? 'DayZ detected, crosshair showing' : 'Crosshair showing';
+        detail = st.reason && !/showing/i.test(st.reason) ? st.reason : runningDetail(st);
+      } else if (st.level === 'warn') {
+        tone = 'warn';
+        headline = st.reason || 'The crosshair may be hidden';
+        detail = st.gameRunning ? runningDetail(st) + ' \u2022 see Fix for help' : '';
+      } else {
+        headline = !st.gameRunning ? 'DayZ not running' : (st.reason || 'Crosshair hidden');
+        detail = !st.gameRunning
+          ? (st.reason && !/not running/i.test(st.reason) ? st.reason : 'The crosshair appears when DayZ is the active window.')
+          : runningDetail(st);
+      }
+    } else if (st.gameRunning && st.overlayShown && st.overlayOnTop === false) {
+      tone = 'warn';                       // never claim "showing" while DayZ covers it
+      headline = st.reason && !/showing/i.test(st.reason) ? st.reason : 'DayZ is covering the crosshair';
+      detail = runningDetail(st) + ' \u2022 see Fix for help';
+    } else if (st.overlayShown) {
+      tone = 'on';
+      headline = st.gameRunning ? 'DayZ detected, crosshair showing' : 'Crosshair showing';
+      detail = st.reason && !/showing/i.test(st.reason) ? st.reason : runningDetail(st);
+    } else if (!st.gameRunning) {
       headline = 'DayZ not running';
-      detail = status.reason && !/not running/i.test(status.reason) ? status.reason : 'The crosshair appears when DayZ is the active window.';
+      detail = st.reason && !/not running/i.test(st.reason) ? st.reason : 'The crosshair appears when DayZ is the active window.';
     } else {
-      dot.classList.add('warn');
-      headline = status.reason || 'Crosshair hidden';
+      tone = 'warn';
+      headline = st.reason || 'Crosshair hidden';
       detail = 'DayZ detected';
     }
+    if (tone) dot.classList.add(tone);
     main.textContent = headline;
     sub.textContent = detail || ' ';
     $('enabledLabel').textContent = S.enabled ? 'On' : 'Off';
@@ -674,18 +711,42 @@
     $('fixLink').setAttribute('aria-expanded', String(helpOpen));
     if ($('helpBox').hidden === helpOpen) { $('helpBox').hidden = !helpOpen; scheduleDraw(); }
   }
+  // Count consecutive status pushes where DayZ covers our window, so one bad sample doesn't open the help.
+  let coveredStreak = 0;
+  // Keep references: step 1 is detached from the document while FSO is known to be fine
+  const helpList = document.querySelector('.help-steps'), stepFso = $('stepFso'), stepWin = $('stepWin');
+  const fsoFlag = $('fsoFlag'), fsoCheck = $('fsoCheck'), pathRow = $('pathRow'), gamePathEl = $('gamePath');
+  function onStatus(st) {
+    status = st || null;
+    const covered = !!(status && S.enabled && status.gameRunning && status.overlayShown &&
+      status.overlayOnTop === false && status.pushedDownPct != null);
+    coveredStreak = covered ? coveredStreak + 1 : 0;
+    renderStatus();
+  }
   function renderHelp() {
     const st = status || {};
-    const fso = st.fsoDisabled === true;
-    // Strong signs the crosshair is under the game: our window is not above it, or Windows FSO is switched off for DayZ
-    const problem = fso || !!(S.enabled && st.gameRunning && st.gameFullscreen && st.overlayShown && st.overlayOnTop === false);
-    $('fixLink').hidden = !(st.gameFullscreen || fso || helpOpen);
-    if (problem && !helpAutoDone) { helpAutoDone = true; setHelpOpen(true); }
-    if (!problem) helpAutoDone = false;
-    $('fsoFlag').hidden = !fso;
+    const fso = st.fsoDisabled === true ? 'bad' : st.fsoDisabled === false ? 'ok' : 'unknown';
+    $('fixLink').hidden = !(st.gameRunning || st.gameFullscreen || fso === 'bad' || helpOpen);
+    // Auto-open once per problem kind; if the user closes it, it stays closed until a different problem shows up
+    const kind = fso === 'bad' ? 'fso' : coveredStreak >= 2 ? 'covered' : '';
+    if (kind && kind !== helpAutoDone) setHelpOpen(true);
+    helpAutoDone = kind;
+
+    // Step order: FSO first unless it is known to be fine, then Windowed
+    if (fso === 'ok') {
+      if (stepFso.parentNode) stepFso.remove();
+    } else if (helpList.firstElementChild !== stepFso) {
+      helpList.insertBefore(stepFso, stepWin);
+    }
+    $('fsoOk').hidden = fso !== 'ok';
+    fsoFlag.hidden = fso !== 'bad';
+    fsoCheck.hidden = fso !== 'unknown';
+    $('winPrefix').hidden = fso === 'ok';
+    $('helpTitle').textContent = coveredStreak >= 2 ? 'DayZ is covering the crosshair' : 'Crosshair not showing over DayZ?';
+
     const path = typeof st.gamePath === 'string' ? st.gamePath.trim() : '';
-    $('pathRow').hidden = !path;
-    const code = $('gamePath');
+    pathRow.hidden = !path;
+    const code = gamePathEl;
     if (code.dataset.path !== path) {
       code.dataset.path = path; code.title = path; code.textContent = '';
       const bdo = document.createElement('bdo'); bdo.dir = 'ltr'; bdo.textContent = path; // ellipsis on the left, file name stays visible
@@ -695,10 +756,10 @@
   $('fixLink').addEventListener('click', () => setHelpOpen(!helpOpen));
   $('helpClose').addEventListener('click', () => { setHelpOpen(false); $('fixLink').focus(); });
   $('copyPath').addEventListener('click', async () => {
-    const path = $('gamePath').dataset.path || '';
+    const path = gamePathEl.dataset.path || '';
     const m = $('helpMsg');
     try {
-      if (clipboard) clipboard.writeText(path); else await navigator.clipboard.writeText(path);
+      await copyText(path);
       m.textContent = 'Path copied. Paste it in File Explorer’s address bar to find the file.';
     } catch { m.textContent = 'Could not copy. Select the path and press Ctrl+C.'; }
     setTimeout(() => { m.textContent = ''; }, 5000);
@@ -744,7 +805,7 @@
   window.addEventListener('load', () => { drawTiles(); renderPresets(); scheduleDraw(); });
 
   if (ipcRenderer) {
-    ipcRenderer.on('status', (_e, st) => { status = st || null; renderStatus(); });
+    ipcRenderer.on('status', (_e, st) => onStatus(st));
     ipcRenderer.on('settings-changed', (_e, s) => { S = normalize(s); syncUI({ redrawTiles: true }); });
     (async () => {
       try { S = normalize(await ipcRenderer.invoke('get-settings')); }

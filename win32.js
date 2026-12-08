@@ -32,6 +32,7 @@ try {
   // Handles are declared as intptr_t so they come back as plain Numbers (not koffi pointers),
   // which makes comparing HWNDs trivial. On x64 intptr_t is 8 bytes, so nothing is truncated.
   const RECT = koffi.struct('XH_RECT', { left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
+  koffi.struct('XH_POINT', { x: 'int32', y: 'int32' });
   const MONITORINFO = koffi.struct('XH_MONITORINFO', {
     cbSize: 'uint32', rcMonitor: RECT, rcWork: RECT, dwFlags: 'uint32'
   });
@@ -47,6 +48,8 @@ try {
     GetAsyncKeyState: user32.func('int16_t __stdcall GetAsyncKeyState(int vKey)'),
     IsIconic: user32.func('bool __stdcall IsIconic(intptr_t hWnd)'),
     IsWindow: user32.func('bool __stdcall IsWindow(intptr_t hWnd)'),
+    GetClientRect: user32.func('bool __stdcall GetClientRect(intptr_t hWnd, _Out_ XH_RECT *rect)'),
+    ClientToScreen: user32.func('bool __stdcall ClientToScreen(intptr_t hWnd, _Inout_ XH_POINT *pt)'),
     OpenProcess: kernel32.func('intptr_t __stdcall OpenProcess(uint32_t access, bool inherit, uint32_t pid)'),
     CloseHandle: kernel32.func('bool __stdcall CloseHandle(intptr_t h)'),
     QueryFullProcessImageNameW: kernel32.func('bool __stdcall QueryFullProcessImageNameW(intptr_t hProcess, uint32_t flags, void *buf, _Inout_ uint32_t *size)'),
@@ -161,6 +164,17 @@ function windowRect(hwnd) {
   }, null);
 }
 
+// Client area (no title bar / borders) in screen coordinates, physical pixels.
+function clientRectOnScreen(hwnd) {
+  return safe(() => {
+    const r = {};
+    if (!api.GetClientRect(hwnd, r)) return null;
+    const pt = { x: 0, y: 0 };
+    if (!api.ClientToScreen(hwnd, pt)) return null;
+    return { x: pt.x, y: pt.y, width: r.right - r.left, height: r.bottom - r.top };
+  }, null);
+}
+
 function monitorRect(hwnd) {
   return safe(() => {
     const mon = num(api.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
@@ -212,6 +226,7 @@ module.exports = {
   listPids,
   findProcess,
   windowRect,
+  clientRectOnScreen,
   monitorRect,
   isIconic,
   isWindow,

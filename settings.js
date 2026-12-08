@@ -77,7 +77,10 @@ function migrate(raw) {
   out.length = size * 2;   // v1 drew arms of total length size*4 with no gap
   out.gap = 0;
   out.radius = Math.round(size * 1.5);
-  out.outline = false;     // v1 had a soft shadow, not an outline; keep its look
+  // v1 had a soft dark shadow; a thin half-strength outline keeps it readable on snow
+  out.outline = true;
+  out.outlineThickness = 1;
+  out.outlineOpacity = 50;
   return out;
 }
 
@@ -119,6 +122,8 @@ function decodeShareCode(code) {
     const b = code.slice(5).trim();
     const json = typeof Buffer !== 'undefined' ? Buffer.from(b, 'base64').toString('utf8') : atob(b);
     const obj = JSON.parse(json);
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    if (!PRESET_FIELDS.some(k => k in obj)) return null;
     return pickPreset(normalize({ ...DEFAULTS, ...obj, version: 2 }));
   } catch { return null; }
 }
