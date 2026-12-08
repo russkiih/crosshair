@@ -191,7 +191,7 @@ function isWindow(hwnd) { return safe(() => !!api.IsWindow(hwnd), false); }
 // Put OUR window at the top of the topmost band without activating it.
 function setTopmost(hwnd) {
   return safe(() => !!api.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW), false);
+    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE), false);
 }
 
 // Is `ours` above `other` in the z-order? Walks GW_HWNDPREV (towards the top) from `other`.

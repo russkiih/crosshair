@@ -351,7 +351,7 @@ const zSamples = [];
 const Z_WINDOW_MS = 5000;
 // How often to re-assert HWND_TOPMOST while the game is focused. CROSSHAIR_TOPMOST_MS is for tests
 // (0 = off, only the 250 ms tick re-asserts).
-const TOPMOST_MS = process.env.CROSSHAIR_TOPMOST_MS != null ? Number(process.env.CROSSHAIR_TOPMOST_MS) : 50;
+const TOPMOST_MS = process.env.CROSSHAIR_TOPMOST_MS != null ? Number(process.env.CROSSHAIR_TOPMOST_MS) : 0; // GENTLE: off by default (constant re-assert froze DayZ exclusive fullscreen, 2026-12-08)
 const TOPMOST_FAST_MS = 16;     // used while something is pushing us down
 const FAST_HOLD_MS = 2000;      // stay fast until no push seen for this long
 const Z_MIN_SPAN_MS = 1000;     // need >= 1 s ...
@@ -502,7 +502,11 @@ function setVisible(want) {
   sendVisible();
   // Fresh measurement for each shown period (old samples/values are from a different state).
   onTop = null; pushedDownPct = null; zSamples.length = 0;
-  if (want) { placeOverlay(false); assertTop(); }
+  if (want) {
+    placeOverlay(false); assertTop();
+    // one follow-up after the game finished taking focus, then leave the z-order alone
+    setTimeout(() => { if (visible && game.focused) assertTop(); }, 1000);
+  }
   log('crosshair', want ? 'VISIBLE' : 'BLANK');
 }
 
@@ -594,8 +598,7 @@ function tick() {
     evaluate();
     if (visible && overlayReady) {
       if (settings.display === 'game' && game.focused) placeOverlay(false);
-      sampleZ();   // measure first, then re-assert, so pushes by the game are visible in the samples
-      assertTop(); // cheap, no activation
+      sampleZ();   // measure only; GENTLE mode re-asserts once per show (setVisible), never every tick
     }
     updateOnTop();
   } catch (err) {
