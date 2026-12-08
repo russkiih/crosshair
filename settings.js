@@ -71,7 +71,7 @@ function migrate(raw) {
   if (raw.thickness != null) out.thickness = raw.thickness;
   if (raw.toggleKey) out.toggleKey = raw.toggleKey;
   const size = Number(raw.size) || 4;
-  const style = raw.style === 'dot_cross' ? 'dot_circle' : raw.style;
+  const style = raw.style === 'dot_cross' ? 'cross_dot' : raw.style;
   if (STYLES.includes(style)) out.style = style;
   out.dotSize = size;
   out.length = size * 2;   // v1 drew arms of total length size*4 with no gap

@@ -153,6 +153,16 @@ function validAccelerator(accel) {
   return /^f([1-9]|1[0-9]|2[0-4])$/.test(k) || NAMED_KEYS.has(k) || /^[a-z0-9]$/.test(k) || /^[)!@#$%^&*(:;+=<,_\-.>?/~`{}[\]|\\'"]$/.test(key);
 }
 
+// A global hotkey swallows its key in every app, so without a modifier only allow keys DayZ doesn't use for play.
+const SAFE_BARE = new Set(['insert', 'home', 'end', 'pageup', 'pagedown', 'scrolllock', 'printscreen', 'numlock',
+  'num0', 'num1', 'num2', 'num3', 'num4', 'num5', 'num6', 'num7', 'num8', 'num9', 'numdec', 'numadd', 'numsub', 'nummult', 'numdiv']);
+function safeInGame(accel) {
+  const parts = accel.split('+');
+  const key = parts.pop().toLowerCase();
+  if (parts.some(p => ['ctrl', 'control', 'alt', 'shift', 'commandorcontrol', 'cmdorctrl'].includes(p.toLowerCase()))) return true;
+  return /^f([1-9]|1[0-9]|2[0-4])$/.test(key) || SAFE_BARE.has(key);
+}
+
 // While the dashboard is capturing a new key, the current toggle shortcut is unregistered so
 // pressing it doesn't flip the crosshair (and Windows delivers it to the dashboard).
 let hotkeyPaused = false;
@@ -172,6 +182,7 @@ function setHotkeyPaused(paused) {
 // Returns { ok, error? }. Keeps the old key if the new one can't be registered.
 function registerToggleKey(accel) {
   if (accel && !validAccelerator(accel)) return { ok: false, error: `"${accel}" is not a valid key` };
+  if (accel && !safeInGame(accel)) return { ok: false, error: 'Plain letters, numbers and game keys would stop working in DayZ. Use an F-key, or add Ctrl/Alt/Shift.' };
   const old = registeredKey;
   if (old) { try { globalShortcut.unregister(old); } catch { } registeredKey = null; }
   if (!accel) return { ok: true };
@@ -392,6 +403,7 @@ function checkRunning() {
   if (r === undefined) return;
   const was = game.running;
   game.running = !!r;
+  if (r) nameCache.delete(r.pid); // a reused PID must not keep a stale name
   if (r && game.pid !== r.pid) onGameProcess(r.pid);
   if (!r) {
     game.pid = 0; game.elevated = null; game.hwnd = 0; game.path = null; game.fsoDisabled = null;
